@@ -1,0 +1,1323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Radiohead — Daylight Listening Room (The Bends · OK Computer · In Rainbows)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+  <!--
+    ==========================================================================
+    EASY EDITING GUIDE FOR THE USER
+    --------------------------------------------------------------------------
+    1. THEME & PALETTE: Modify CSS custom properties inside :root below to
+       adjust daylight paper surfaces, ink contrast, hairline borders, and
+       album accent tones.
+    2. ALBUMS & TRACKLISTS: Scroll down to `const ALBUMS_DATA = [...]` in the
+       <script> block. Each track supports:
+         - title: string
+         - durationSec: number (used for timeline scrubbing & readout)
+         - note: short editorial/listening note
+         - chordHz: array of frequencies (Hz) for Web Audio ambient synthesis
+         - synthType: 'sine' | 'triangle' | 'sawtooth' | 'square'
+         - audioUrl: "" (Leave blank for procedural Web Audio soundscapes, OR
+           paste a direct link like "https://example.com/song.mp3" to play real
+           audio files automatically!)
+    3. VISUAL STAGE: The HTML5 <canvas id="driftCanvas"> renders a live
+       reactive drift/harmonic visualization driven by Web Audio analyser data
+       (with smooth fallback motion when audio starts or is paused).
+    ==========================================================================
+  -->
+
+  <style>
+    :root {
+      /* Daylight Editorial Tokens ("The Boat | SBS" inspired calm maritime daylight) */
+      --bg-paper: #f7f6f2;
+      --bg-surface: #ffffff;
+      --bg-subtle: #efede6;
+      --bg-active-row: #eef2f5;
+      --ink-primary: #181a1c;
+      --ink-secondary: #53585e;
+      --ink-muted: #7c828a;
+      --border-hairline: rgba(24, 26, 28, 0.12);
+      --border-strong: rgba(24, 26, 28, 0.24);
+      --accent-current: #1d4ed8;
+      --radius-card: 18px;
+      --radius-pill: 9999px;
+      --font-serif: 'Instrument Serif', Georgia, serif;
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background-color: var(--bg-paper);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background-color: var(--bg-paper);
+      color: var(--ink-primary);
+      overflow-x: hidden;
+    }
+
+    .font-editorial {
+      font-family: var(--font-serif);
+      letter-spacing: -0.015em;
+    }
+
+    .font-mono-tech {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Subtle hairline dividers matching editorial print & daylight web archives */
+    .hairline-b {
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .hairline-t {
+      border-top: 1px solid var(--border-hairline);
+    }
+
+    .hairline-box {
+      border: 1px solid var(--border-hairline);
+    }
+
+    /* Custom range slider for timeline scrubber & volume */
+    input[type="range"].editorial-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      background: rgba(24, 26, 28, 0.12);
+      border-radius: 999px;
+      outline: none;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    input[type="range"].editorial-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: var(--ink-primary);
+      border: 2px solid var(--bg-surface);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+      cursor: pointer;
+      transition: transform 0.12s ease, background-color 0.15s ease;
+    }
+
+    input[type="range"].editorial-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+      background: var(--accent-current);
+    }
+
+    input[type="range"].editorial-slider::-moz-range-thumb {
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: var(--ink-primary);
+      border: 2px solid var(--bg-surface);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+      cursor: pointer;
+    }
+
+    /* Animated subtle equalizer bars for currently playing track */
+    @keyframes eqBounce {
+      0%, 100% { transform: scaleY(0.35); }
+      50% { transform: scaleY(1); }
+    }
+
+    .eq-bar {
+      width: 2.5px;
+      height: 13px;
+      border-radius: 2px;
+      background-color: var(--accent-current);
+      transform-origin: bottom;
+      animation: eqBounce 0.85s ease-in-out infinite;
+    }
+
+    .eq-bar:nth-child(2) {
+      animation-delay: 0.2s;
+      height: 16px;
+    }
+
+    .eq-bar:nth-child(3) {
+      animation-delay: 0.4s;
+      height: 11px;
+    }
+
+    .eq-paused .eq-bar {
+      animation: none;
+      transform: scaleY(0.45);
+      opacity: 0.55;
+    }
+
+    /* Smooth card hover elevation */
+    .album-card {
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.25s ease;
+    }
+
+    .album-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+      box-shadow: 0 10px 30px -12px rgba(24, 26, 28, 0.12);
+    }
+  </style>
+</head>
+<body class="pb-32 sm:pb-28">
+  <!-- Top Editorial Masthead / Navigation -->
+  <header class="sticky top-0 z-30 backdrop-blur-md bg-[#f7f6f2]/90 hairline-b">
+    <div class="max-w-6xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <span class="inline-flex items-center justify-center w-2.5 h-2.5 rounded-full bg-[#181a1c]" aria-hidden="true"></span>
+        <a href="#top" class="font-editorial text-xl sm:text-2xl truncate text-[#181a1c] hover:opacity-75 transition-opacity">
+          Radiohead — Listening Room
+        </a>
+        <span class="hidden md:inline-block text-xs font-mono-tech uppercase tracking-widest text-[#7c828a] pl-2 border-l border-[#181a1c]/15">
+          Daylight Drift Edition
+        </span>
+      </div>
+
+      <!-- Quick Album Jump Pills -->
+      <nav aria-label="Album Switcher" class="flex items-center gap-1.5 sm:gap-2">
+        <button data-select-album="the-bends" class="nav-album-btn px-3 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-all cursor-pointer border border-transparent hover:border-[#181a1c]/20">
+          The Bends
+        </button>
+        <button data-select-album="ok-computer" class="nav-album-btn px-3 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-all cursor-pointer border border-transparent hover:border-[#181a1c]/20">
+          OK Computer
+        </button>
+        <button data-select-album="in-rainbows" class="nav-album-btn px-3 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-all cursor-pointer border border-transparent hover:border-[#181a1c]/20">
+          In Rainbows
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top" class="max-w-6xl mx-auto px-4 sm:px-8 pt-8 sm:pt-12 space-y-12 sm:space-y-16">
+    <!-- Hero / Editorial Intro -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-end pb-8 hairline-b">
+      <div class="lg:col-span-8 space-y-3">
+        <p class="text-xs font-mono-tech uppercase tracking-[0.18em] text-[#53585e]">
+          Editorial Catalogue &amp; Generative Sound Study · 1995–2007
+        </p>
+        <h1 class="font-editorial text-4xl sm:text-6xl lg:text-[4.25rem] leading-[1.03] text-[#181a1c]">
+          Three albums viewed through calm daylight, harmonic drift, and full-track sequence.
+        </h1>
+      </div>
+      <div class="lg:col-span-4 space-y-3 text-sm leading-relaxed text-[#53585e]">
+        <p>
+          Inspired by serene daylight publication pacing and maritime drift, each track generates an evolving harmonic study via the Web Audio API—or plays your own linked MP3 files when configured in the code.
+        </p>
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono-tech bg-[#efede6] text-[#181a1c]">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
+            Web Audio Synth Active
+          </span>
+          <button id="toggleAudioGuideBtn" type="button" class="text-xs font-medium underline underline-offset-4 text-[#181a1c] hover:text-[#1d4ed8] cursor-pointer">
+            MP3 &amp; Edit Notes
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Collapsible MP3 / Editing Instructions Drawer -->
+    <section id="audioGuidePanel" class="hidden rounded-2xl bg-white hairline-box p-5 sm:p-6 space-y-3 text-sm text-[#53585e]">
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <h2 class="font-semibold text-[#181a1c] text-base">How to add real MP3s or customize tracks &amp; colors</h2>
+          <p class="mt-1">
+            Because copyrighted MP3 recordings aren't bundled here, every song plays a unique generative ambient/harmonic tone sequence built with the browser's <span class="font-mono-tech text-xs text-[#181a1c]">Web Audio API</span>.
+          </p>
+        </div>
+        <button id="closeAudioGuideBtn" type="button" class="text-xs font-mono-tech px-2.5 py-1 rounded-full bg-[#efede6] text-[#181a1c] hover:bg-[#e3e0d6] cursor-pointer">
+          Close
+        </button>
+      </div>
+      <ol class="list-decimal list-inside space-y-1.5 text-xs sm:text-sm">
+        <li>Open this HTML file in any text editor or code editor.</li>
+        <li>Locate <span class="font-mono-tech text-[#181a1c]">const ALBUMS_DATA = [ ... ]</span> in the script section.</li>
+        <li>Set <span class="font-mono-tech text-[#181a1c]">audioUrl: "https://your-host.com/track.mp3"</span> on any track to switch that track from synthesized ambient sound to real audio playback.</li>
+        <li>Adjust <span class="font-mono-tech text-[#181a1c]">--bg-paper</span>, <span class="font-mono-tech text-[#181a1c]">--accent-current</span>, or individual album <span class="font-mono-tech text-[#181a1c]">accent</span> hex codes to tailor the visual palette.</li>
+      </ol>
+    </section>
+
+    <!-- Album Selector Cards (3 Focused Albums) -->
+    <section aria-labelledby="albumSelectorHeading" class="space-y-5">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="albumSelectorHeading" class="text-xs font-mono-tech uppercase tracking-[0.16em] text-[#53585e]">
+          Select an Album Archive
+        </h2>
+        <span id="totalCatalogCount" class="text-xs font-mono-tech text-[#7c828a]"></span>
+      </div>
+
+      <div id="albumCardsGrid" class="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6">
+        <!-- Populated dynamically by JS with original abstract/geometric SVG cover art -->
+      </div>
+    </section>
+
+    <!-- Active Album Detail + Reactive Visual Stage + Full Tracklist -->
+    <section aria-labelledby="activeAlbumHeading" class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+      <!-- Left Column: Active Album Metadata & Dynamic Reactive Visual Stage -->
+      <div class="lg:col-span-5 space-y-5 lg:sticky lg:top-24">
+        <div class="rounded-2xl bg-white hairline-box overflow-hidden">
+          <!-- Dynamic Canvas Visual Stage -->
+          <div class="relative w-full h-56 sm:h-64 bg-[#f2f1ec] hairline-b">
+            <canvas id="driftCanvas" class="w-full h-full block"></canvas>
+            <div class="absolute top-3 left-3 flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/85 backdrop-blur-sm hairline-box text-[11px] font-mono-tech text-[#181a1c]">
+              <span id="stageStatusDot" class="w-2 h-2 rounded-full bg-[#7c828a]"></span>
+              <span id="stageStatusText">STANDBY DRIFT</span>
+            </div>
+            <div class="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-white/85 backdrop-blur-sm hairline-box text-[11px] font-mono-tech text-[#53585e]">
+              <span id="stageFreqReadout">000 Hz</span>
+            </div>
+          </div>
+
+          <!-- Active Album Info -->
+          <div class="p-5 sm:p-6 space-y-4">
+            <div class="flex items-start justify-between gap-4">
+              <div>
+                <p id="activeAlbumYear" class="text-xs font-mono-tech uppercase tracking-widest text-[#7c828a]"></p>
+                <h2 id="activeAlbumHeading" class="font-editorial text-3xl sm:text-4xl text-[#181a1c] mt-0.5"></h2>
+              </div>
+              <button id="playAlbumFromTopBtn" type="button" class="shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs sm:text-sm font-medium bg-[#181a1c] text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer">
+                <span id="playAlbumTopIcon">▶</span>
+                <span id="playAlbumTopLabel">Play Album</span>
+              </button>
+            </div>
+
+            <p id="activeAlbumEssay" class="text-sm leading-relaxed text-[#53585e]"></p>
+
+            <!-- Currently Selected Track Editorial Note -->
+            <div class="rounded-xl bg-[#f7f6f2] p-3.5 hairline-box space-y-1">
+              <div class="flex items-center justify-between text-[11px] font-mono-tech uppercase tracking-wider text-[#7c828a]">
+                <span>Listening Note</span>
+                <span id="activeTrackIndexBadge">TRACK 01</span>
+              </div>
+              <p id="activeTrackTitleDisplay" class="text-sm font-medium text-[#181a1c]"></p>
+              <p id="activeTrackNoteDisplay" class="text-xs leading-relaxed text-[#53585e]"></p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Complete Tracklist for Selected Album -->
+      <div class="lg:col-span-7">
+        <div class="rounded-2xl bg-white hairline-box overflow-hidden">
+          <div class="px-5 sm:px-6 py-4 bg-[#faf9f6] hairline-b flex items-center justify-between gap-4">
+            <div>
+              <h3 class="text-xs font-mono-tech uppercase tracking-[0.16em] text-[#53585e]">
+                Complete Track Sequence
+              </h3>
+              <p id="tracklistSubtitle" class="text-xs text-[#7c828a] mt-0.5"></p>
+            </div>
+            <span id="albumTotalDuration" class="text-xs font-mono-tech text-[#53585e]"></span>
+          </div>
+
+          <div id="tracklistContainer" class="divide-y divide-[#181a1c]/10">
+            <!-- Populated dynamically by JS -->
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Persistent Bottom Audio Player Bar -->
+  <footer aria-label="Audio Player" class="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md hairline-t shadow-[0_-8px_30px_-15px_rgba(24,26,28,0.12)]">
+    <div class="max-w-6xl mx-auto px-4 sm:px-8 py-3 sm:py-3.5">
+      <!-- Hidden native audio element used automatically if a track has an `audioUrl` set -->
+      <audio id="htmlAudioElement" preload="metadata"></audio>
+
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-6">
+        <!-- Track & Album Readout -->
+        <div class="flex items-center gap-3 min-w-0 sm:w-1/3">
+          <div id="miniArtBadge" class="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center hairline-box bg-[#f7f6f2] text-xs font-mono-tech font-medium text-[#181a1c]">
+            01
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <p id="playerTrackTitle" class="text-sm font-medium text-[#181a1c] truncate">
+                Select or press play on any track
+              </p>
+              <span id="playerEqIndicator" class="eq-paused inline-flex items-end gap-[2px] h-4 shrink-0" aria-hidden="true">
+                <span class="eq-bar"></span>
+                <span class="eq-bar"></span>
+                <span class="eq-bar"></span>
+              </span>
+            </div>
+            <p id="playerAlbumSubtitle" class="text-xs text-[#7c828a] truncate">
+              The Bends · OK Computer · In Rainbows
+            </p>
+          </div>
+        </div>
+
+        <!-- Transport Controls + Scrubber -->
+        <div class="flex-1 flex flex-col gap-1.5">
+          <div class="flex items-center justify-center gap-3 sm:gap-4">
+            <button id="prevTrackBtn" type="button" aria-label="Previous track" class="p-2 rounded-full text-[#181a1c] hover:bg-[#efede6] transition-colors cursor-pointer">
+              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                <path d="M4.5 4a1 1 0 011 1v4.2l7.7-5.05A1 1 0 0114.7 5v10a1 1 0 01-1.5.85L5.5 10.8V15a1 1 0 11-2 0V5a1 1 0 011-1z" />
+              </svg>
+            </button>
+
+            <button id="playPauseBtn" type="button" aria-label="Play or pause" class="w-10 h-10 rounded-full bg-[#181a1c] text-white hover:bg-[#1d4ed8] flex items-center justify-center transition-colors cursor-pointer shadow-sm">
+              <svg id="playIconSvg" class="w-4 h-4 translate-x-[1px]" fill="currentColor" viewBox="0 0 20 20">
+                <path d="M6.5 4.5a1 1 0 011.53-.85l8 5a1 1 0 010 1.7l-8 5A1 1 0 016.5 14.5v-10z" />
+              </svg>
+              <svg id="pauseIconSvg" class="w-4 h-4 hidden" fill="currentColor" viewBox="0 0 20 20">
+                <path d="M6 4.5a1 1 0 011-1h1.5a1 1 0 011 1v11a1 1 0 01-1 1H7a1 1 0 01-1-1v-11zm5.5 0a1 1 0 011-1H14a1 1 0 011 1v11a1 1 0 01-1 1h-1.5a1 1 0 01-1-1v-11z" />
+              </svg>
+            </button>
+
+            <button id="nextTrackBtn" type="button" aria-label="Next track" class="p-2 rounded-full text-[#181a1c] hover:bg-[#efede6] transition-colors cursor-pointer">
+              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                <path d="M15.5 4a1 1 0 00-1 1v4.2L6.8 4.15A1 1 0 005.3 5v10a1 1 0 001.5.85l7.7-5.05V15a1 1 0 102 0V5a1 1 0 00-1-1z" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-2.5">
+            <span id="elapsedTimeLabel" class="text-[11px] font-mono-tech text-[#53585e] w-9 text-right">0:00</span>
+            <input id="seekSlider" type="range" min="0" max="100" value="0" step="0.1" aria-label="Seek position" class="editorial-slider flex-1" />
+            <span id="durationTimeLabel" class="text-[11px] font-mono-tech text-[#53585e] w-9">0:00</span>
+          </div>
+        </div>
+
+        <!-- Volume & Source Mode Indicator -->
+        <div class="hidden sm:flex items-center justify-end gap-3 sm:w-1/4">
+          <span id="audioSourceTag" class="text-[10px] font-mono-tech uppercase px-2 py-0.5 rounded bg-[#efede6] text-[#53585e]">
+            SYNTH
+          </span>
+          <label for="volumeSlider" class="sr-only">Volume</label>
+          <span class="text-xs text-[#53585e]" aria-hidden="true">Vol</span>
+          <input id="volumeSlider" type="range" min="0" max="100" value="65" class="editorial-slider w-24" />
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Toast / Status Notification Banner (replaces alert()) -->
+  <div id="statusToast" role="status" aria-live="polite" class="fixed top-20 right-4 sm:right-8 z-50 pointer-events-none opacity-0 translate-y-2 transition-all duration-200 max-w-xs rounded-xl bg-[#181a1c] text-white px-4 py-2.5 text-xs shadow-lg">
+  </div>
+
+  <script>
+    /**
+     * ========================================================================
+     * EDITABLE CATALOG DATA: THE BENDS, OK COMPUTER, IN RAINBOWS
+     * ------------------------------------------------------------------------
+     * Each album includes:
+     *  - id: slug identifier
+     *  - title: album title
+     *  - year: release year
+     *  - accent: hex accent used for cover art & active highlights
+     *  - artworkStyle: 'bends' | 'okcomputer' | 'inrainbows' (original SVG art)
+     *  - summary: short editorial description
+     *  - tracks: array of track objects
+     *
+     * To use a real MP3 file on any track, set `audioUrl: "https://.../song.mp3"`.
+     * When `audioUrl` is empty (""), the Web Audio API synthesizer generates a
+     * calm harmonic/ambient drift tailored to that track's `chordHz` & `synthType`.
+     * ========================================================================
+     */
+    const ALBUMS_DATA = [
+      {
+        id: "the-bends",
+        title: "The Bends",
+        year: "1995",
+        accent: "#b45309",
+        artworkStyle: "bends",
+        summary: "Widescreen guitar dynamics, urgent melodic tension, and soaring falsetto arcs framed in crisp daylight contrast.",
+        tracks: [
+          { title: "Planet Telex", durationSec: 259, note: "Pulsing electronic opening dissolving into wide-open guitar tides.", chordHz: [146.83, 220.00, 293.66], synthType: "triangle", audioUrl: "" },
+          { title: "The Bends", durationSec: 246, note: "Kinetic rhythmic drive with bright mid-range harmonic lift.", chordHz: [164.81, 246.94, 329.63], synthType: "sawtooth", audioUrl: "" },
+          { title: "High and Dry", durationSec: 257, note: "Sunlit acoustic cadence and gentle soaring upper harmonies.", chordHz: [196.00, 246.94, 293.66], synthType: "sine", audioUrl: "" },
+          { title: "Fake Plastic Trees", durationSec: 290, note: "Delicate fingerpicked drift expanding into a luminous crescendo.", chordHz: [130.81, 196.00, 246.94], synthType: "triangle", audioUrl: "" },
+          { title: "Bones", durationSec: 189, note: "Taut forward momentum with crisp percussive pulse.", chordHz: [146.83, 220.00, 261.63], synthType: "sawtooth", audioUrl: "" },
+          { title: "(Nice Dream)", durationSec: 233, note: "Shimmering clean arpeggios and buoyant daydream lift.", chordHz: [174.61, 220.00, 261.63], synthType: "sine", audioUrl: "" },
+          { title: "Just", durationSec: 234, note: "Angular riffing and dramatic dynamic swells.", chordHz: [110.00, 164.81, 220.00], synthType: "sawtooth", audioUrl: "" },
+          { title: "My Iron Lung", durationSec: 276, note: "Quiet-to-loud contrast pivoting between whisper and roar.", chordHz: [123.47, 185.00, 246.94], synthType: "triangle", audioUrl: "" },
+          { title: "Bullet Proof ..I Wish I Was", durationSec: 309, note: "Slow-burning nocturnal calm with steady harmonic weight.", chordHz: [130.81, 196.00, 261.63], synthType: "sine", audioUrl: "" },
+          { title: "Black Star", durationSec: 247, note: "Sweeping yearning melody carried on steady tide-like chords.", chordHz: [146.83, 220.00, 293.66], synthType: "triangle", audioUrl: "" },
+          { title: "Sulk", durationSec: 222, note: "Bright, urgent harmonies with crisp forward glide.", chordHz: [164.81, 246.94, 329.63], synthType: "sine", audioUrl: "" },
+          { title: "Street Spirit (Fade Out)", durationSec: 252, note: "Hypnotic cyclical arpeggio dissolving slowly into stillness.", chordHz: [110.00, 164.81, 196.00], synthType: "sine", audioUrl: "" }
+        ]
+      },
+      {
+        id: "ok-computer",
+        title: "OK Computer",
+        year: "1997",
+        accent: "#1d4ed8",
+        artworkStyle: "okcomputer",
+        summary: "Architectural precision, highway telemetry, electric piano reflections, and expansive stereo horizons.",
+        tracks: [
+          { title: "Airbag", durationSec: 284, note: "Fragmented sample pulse opening into wide-horizon motion.", chordHz: [146.83, 220.00, 277.18], synthType: "triangle", audioUrl: "" },
+          { title: "Paranoid Android", durationSec: 383, note: "Multi-movement suite shifting from acoustic poise to heavy swell.", chordHz: [110.00, 146.83, 220.00], synthType: "sawtooth", audioUrl: "" },
+          { title: "Subterranean Homesick Alien", durationSec: 267, note: "Starlit electric piano shimmer and nocturnal curiosity.", chordHz: [130.81, 196.00, 246.94], synthType: "sine", audioUrl: "" },
+          { title: "Exit Music (For a Film)", durationSec: 264, note: "Intimate acoustic hushed opening rising toward wide resonance.", chordHz: [110.00, 164.81, 207.65], synthType: "triangle", audioUrl: "" },
+          { title: "Let Down", durationSec: 299, note: "Interlocking polyrhythmic guitar lines and weightless lift.", chordHz: [164.81, 246.94, 329.63], synthType: "sine", audioUrl: "" },
+          { title: "Karma Police", durationSec: 261, note: "Stately piano progression with warm, measured resolve.", chordHz: [123.47, 185.00, 246.94], synthType: "triangle", audioUrl: "" },
+          { title: "Fitter Happier", durationSec: 117, note: "Minimalist spoken-cadence study over quiet ambient drones.", chordHz: [98.00, 146.83, 196.00], synthType: "sine", audioUrl: "" },
+          { title: "Electioneering", durationSec: 230, note: "Driving cowbell & guitar urgency along an open road.", chordHz: [146.83, 220.00, 293.66], synthType: "sawtooth", audioUrl: "" },
+          { title: "Climbing Up the Walls", durationSec: 285, note: "Dense shadowy string & synth tension under a steady pulse.", chordHz: [103.83, 155.56, 207.65], synthType: "sawtooth", audioUrl: "" },
+          { title: "No Surprises", durationSec: 228, note: "Glockenspiel clarity and calm, unhurried lullaby drift.", chordHz: [174.61, 261.63, 349.23], synthType: "sine", audioUrl: "" },
+          { title: "Lucky", durationSec: 259, note: "Atmospheric guitar swells and distant skyward resonance.", chordHz: [130.81, 196.00, 293.66], synthType: "triangle", audioUrl: "" },
+          { title: "The Tourist", durationSec: 324, note: "Slow 9/8 breath inviting you to slow down and take your time.", chordHz: [146.83, 220.00, 261.63], synthType: "sine", audioUrl: "" }
+        ]
+      },
+      {
+        id: "in-rainbows",
+        title: "In Rainbows",
+        year: "2007",
+        accent: "#be123c",
+        artworkStyle: "inrainbows",
+        summary: "Warm tactile groove, organic room acoustics, chromatic color shifts, and intimate late-afternoon clarity.",
+        tracks: [
+          { title: "15 Step", durationSec: 237, note: "Syncopated electronic groove with crisp acoustic percussion.", chordHz: [146.83, 220.00, 261.63], synthType: "triangle", audioUrl: "" },
+          { title: "Bodysnatchers", durationSec: 242, note: "Raw dual-guitar surge and immediate rhythmic release.", chordHz: [110.00, 164.81, 220.00], synthType: "sawtooth", audioUrl: "" },
+          { title: "Nude", durationSec: 255, note: "Velvety bassline, airy falsetto, and slow-blooming strings.", chordHz: [123.47, 185.00, 246.94], synthType: "sine", audioUrl: "" },
+          { title: "Weird Fishes / Arpeggi", durationSec: 318, note: "Cascading interlocking arpeggios building into radiant release.", chordHz: [164.81, 246.94, 329.63], synthType: "triangle", audioUrl: "" },
+          { title: "All I Need", durationSec: 228, note: "Submerged low-end warmth and luminous piano chords.", chordHz: [130.81, 196.00, 261.63], synthType: "sine", audioUrl: "" },
+          { title: "Faust Arp", durationSec: 129, note: "Chamber strings and acoustic guitar drifting like morning light.", chordHz: [174.61, 261.63, 329.63], synthType: "sine", audioUrl: "" },
+          { title: "Reckoner", durationSec: 290, note: "Open-hearted groove, shimmering cymbals, and warm vocal lift.", chordHz: [146.83, 220.00, 293.66], synthType: "triangle", audioUrl: "" },
+          { title: "House of Cards", durationSec: 328, note: "Hypnotic minimalist pulse with weightless atmospheric space.", chordHz: [110.00, 164.81, 246.94], synthType: "sine", audioUrl: "" },
+          { title: "Jigsaw Falling into Place", durationSec: 248, note: "Propulsive rhythmic lockstep and rising melodic urgency.", chordHz: [164.81, 220.00, 277.18], synthType: "triangle", audioUrl: "" },
+          { title: "Videotape", durationSec: 279, note: "Measured piano pulse and quiet, echoing finality.", chordHz: [130.81, 196.00, 246.94], synthType: "sine", audioUrl: "" }
+        ]
+      }
+    ];
+
+    /**
+     * ========================================================================
+     * APPLICATION STATE
+     * ========================================================================
+     */
+    const state = {
+      selectedAlbumId: "ok-computer",
+      playingAlbumId: "ok-computer",
+      playingTrackIndex: 0,
+      isPlaying: false,
+      currentTimeSec: 0,
+      volume: 0.65,
+      isScrubbing: false
+    };
+
+    /**
+     * ========================================================================
+     * WEB AUDIO API + HTML AUDIO ENGINE
+     * Generates smooth ambient/harmonic pads when `audioUrl` is empty, or
+     * plays real audio via <audio> when a URL is supplied.
+     * ========================================================================
+     */
+    const audioEngine = {
+      ctx: null,
+      masterGain: null,
+      analyser: null,
+      freqData: null,
+      activeNodes: [],
+      usingHtmlAudio: false,
+      tickInterval: null,
+      lastTickStamp: null,
+
+      ensureContext() {
+        try {
+          if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            this.ctx = new AudioCtx();
+
+            this.masterGain = this.ctx.createGain();
+            this.masterGain.gain.value = state.volume * 0.22;
+
+            this.analyser = this.ctx.createAnalyser();
+            this.analyser.fftSize = 128;
+            this.analyser.smoothingTimeConstant = 0.85;
+            this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
+
+            this.masterGain.connect(this.analyser);
+            this.analyser.connect(this.ctx.destination);
+          }
+          if (this.ctx.state === "suspended") {
+            this.ctx.resume();
+          }
+        } catch (err) {
+          console.warn("Web Audio initialization notice:", err);
+        }
+      },
+
+      clearSynthNodes() {
+        this.activeNodes.forEach((node) => {
+          try {
+            if (typeof node.stop === "function") node.stop();
+            if (typeof node.disconnect === "function") node.disconnect();
+          } catch (_) {
+            // Ignore already-stopped nodes
+          }
+        });
+        this.activeNodes = [];
+      },
+
+      startTrackAudio(album, track, seekSec = 0) {
+        this.stopAllAudio(false);
+        const htmlAudio = document.getElementById("htmlAudioElement");
+
+        if (track.audioUrl && track.audioUrl.trim().length > 0) {
+          this.usingHtmlAudio = true;
+          htmlAudio.src = track.audioUrl.trim();
+          htmlAudio.volume = state.volume;
+          htmlAudio.currentTime = Math.min(seekSec, track.durationSec || 0);
+          htmlAudio.play().catch(() => {
+            showToast("Could not play external MP3 URL — check link or CORS.");
+          });
+          this.startProgressClock(track.durationSec, true);
+          updateAudioSourceBadge("MP3 URL");
+          return;
+        }
+
+        // Procedural Web Audio harmonic ambient soundscape
+        this.usingHtmlAudio = false;
+        htmlAudio.pause();
+        htmlAudio.removeAttribute("src");
+        updateAudioSourceBadge("SYNTH");
+
+        this.ensureContext();
+        if (!this.ctx || !this.masterGain) {
+          this.startProgressClock(track.durationSec, false);
+          return;
+        }
+
+        const now = this.ctx.currentTime;
+        const padGain = this.ctx.createGain();
+        padGain.gain.setValueAtTime(0.0001, now);
+        padGain.gain.exponentialRampToValueAtTime(0.65, now + 0.65);
+
+        // Lowpass filter for warm daylight/ambient tone
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.setValueAtTime(920, now);
+        filter.Q.setValueAtTime(1.4, now);
+
+        // Slow LFO modulating filter cutoff for gentle breathing motion
+        const lfo = this.ctx.createOscillator();
+        const lfoGain = this.ctx.createGain();
+        lfo.type = "sine";
+        lfo.frequency.setValueAtTime(0.14, now);
+        lfoGain.gain.setValueAtTime(280, now);
+        lfo.connect(lfoGain);
+        lfoGain.connect(filter.frequency);
+        lfo.start(now);
+
+        filter.connect(padGain);
+        padGain.connect(this.masterGain);
+
+        this.activeNodes.push(padGain, filter, lfo, lfoGain);
+
+        // Create chord voices + subtle octave shimmer
+        const freqs = Array.isArray(track.chordHz) && track.chordHz.length > 0
+          ? track.chordHz
+          : [146.83, 220.0, 293.66];
+
+        freqs.forEach((baseFreq, idx) => {
+          const osc = this.ctx.createOscillator();
+          const voiceGain = this.ctx.createGain();
+          // Slight detune & octave offset per voice based on seek position
+          const driftFactor = 1 + Math.sin(seekSec * 0.25 + idx) * 0.003;
+          osc.type = track.synthType || "sine";
+          osc.frequency.setValueAtTime(baseFreq * driftFactor, now);
+          osc.detune.setValueAtTime((idx - 1) * 7, now);
+
+          voiceGain.gain.setValueAtTime(0.28 / freqs.length, now);
+          osc.connect(voiceGain);
+          voiceGain.connect(filter);
+          osc.start(now);
+
+          this.activeNodes.push(osc, voiceGain);
+        });
+
+        this.startProgressClock(track.durationSec, false);
+      },
+
+      pauseAudio() {
+        const htmlAudio = document.getElementById("htmlAudioElement");
+        if (this.usingHtmlAudio) {
+          htmlAudio.pause();
+        }
+        this.clearSynthNodes();
+        this.stopProgressClock();
+      },
+
+      stopAllAudio(resetTime = true) {
+        const htmlAudio = document.getElementById("htmlAudioElement");
+        htmlAudio.pause();
+        this.clearSynthNodes();
+        this.stopProgressClock();
+        if (resetTime) {
+          state.currentTimeSec = 0;
+        }
+      },
+
+      setVolume(vol01) {
+        state.volume = Math.max(0, Math.min(1, vol01));
+        const htmlAudio = document.getElementById("htmlAudioElement");
+        htmlAudio.volume = state.volume;
+        if (this.masterGain && this.ctx) {
+          this.masterGain.gain.setTargetAtTime(state.volume * 0.22, this.ctx.currentTime, 0.05);
+        }
+      },
+
+      startProgressClock(durationSec, syncFromHtmlAudio) {
+        this.stopProgressClock();
+        this.lastTickStamp = performance.now();
+
+        this.tickInterval = window.setInterval(() => {
+          if (!state.isPlaying) return;
+
+          const htmlAudio = document.getElementById("htmlAudioElement");
+          if (syncFromHtmlAudio && !htmlAudio.paused && !Number.isNaN(htmlAudio.currentTime)) {
+            state.currentTimeSec = htmlAudio.currentTime;
+            const total = Number.isFinite(htmlAudio.duration) && htmlAudio.duration > 0
+              ? htmlAudio.duration
+              : durationSec;
+            if (state.currentTimeSec >= total) {
+              handleTrackEnded();
+              return;
+            }
+          } else if (!state.isScrubbing) {
+            const now = performance.now();
+            const dt = (now - this.lastTickStamp) / 1000;
+            this.lastTickStamp = now;
+            state.currentTimeSec += dt;
+
+            if (state.currentTimeSec >= durationSec) {
+              handleTrackEnded();
+              return;
+            }
+          }
+
+          if (!state.isScrubbing) {
+            syncTimelineUI(durationSec);
+          }
+        }, 100);
+      },
+
+      stopProgressClock() {
+        if (this.tickInterval) {
+          clearInterval(this.tickInterval);
+          this.tickInterval = null;
+        }
+      },
+
+      getEnergyLevel() {
+        if (!state.isPlaying) return 0.12;
+        if (this.analyser && this.freqData && !this.usingHtmlAudio) {
+          this.analyser.getByteFrequencyData(this.freqData);
+          let sum = 0;
+          for (let i = 0; i < this.freqData.length; i++) {
+            sum += this.freqData[i];
+          }
+          const avg = sum / (this.freqData.length * 255);
+          return Math.max(0.28, Math.min(1, avg * 2.4 + 0.25));
+        }
+        // Smooth organic wave when playing via HTML audio or fallback
+        return 0.45 + 0.25 * Math.sin(performance.now() * 0.0025);
+      }
+    };
+
+    /**
+     * ========================================================================
+     * ORIGINAL GEOMETRIC / ABSTRACT ALBUM COVER SVG GENERATOR
+     * (No copyrighted album artwork—original daylight geometric compositions)
+     * ========================================================================
+     */
+    function renderCoverArtworkSVG(album) {
+      if (album.artworkStyle === "bends") {
+        return `
+          <svg viewBox="0 0 400 400" class="w-full h-full block" role="img" aria-label="${escapeHtml(album.title)} abstract cover artwork">
+            <rect width="400" height="400" fill="#f5efe6" />
+            <circle cx="200" cy="205" r="136" fill="none" stroke="${album.accent}" stroke-width="2.5" opacity="0.35" />
+            <path d="M 45 265 Q 130 105 205 205 T 355 150" fill="none" stroke="${album.accent}" stroke-width="18" stroke-linecap="round" opacity="0.88" />
+            <path d="M 55 300 Q 150 155 225 240 T 345 205" fill="none" stroke="#181a1c" stroke-width="5" stroke-linecap="round" opacity="0.75" />
+            <circle cx="290" cy="115" r="24" fill="${album.accent}" opacity="0.22" />
+          </svg>
+        `;
+      }
+
+      if (album.artworkStyle === "okcomputer") {
+        return `
+          <svg viewBox="0 0 400 400" class="w-full h-full block" role="img" aria-label="${escapeHtml(album.title)} abstract cover artwork">
+            <rect width="400" height="400" fill="#eef2f7" />
+            <g stroke="#181a1c" stroke-opacity="0.12" stroke-width="1">
+              <line x1="80" y1="0" x2="80" y2="400" />
+              <line x1="200" y1="0" x2="200" y2="400" />
+              <line x1="320" y1="0" x2="320" y2="400" />
+              <line x1="0" y1="100" x2="400" y2="100" />
+              <line x1="0" y1="200" x2="400" y2="200" />
+              <line x1="0" y1="300" x2="400" y2="300" />
+            </g>
+            <rect x="92" y="92" width="216" height="216" fill="none" stroke="${album.accent}" stroke-width="3" />
+            <line x1="40" y1="260" x2="360" y2="140" stroke="${album.accent}" stroke-width="10" stroke-linecap="round" />
+            <circle cx="200" cy="200" r="46" fill="#ffffff" stroke="#181a1c" stroke-width="2.5" />
+            <circle cx="200" cy="200" r="10" fill="${album.accent}" />
+          </svg>
+        `;
+      }
+
+      // Default: 'inrainbows' chromatic daylight bars & arcs
+      return `
+        <svg viewBox="0 0 400 400" class="w-full h-full block" role="img" aria-label="${escapeHtml(album.title)} abstract cover artwork">
+          <rect width="400" height="400" fill="#faf5f6" />
+          <rect x="64" y="84" width="272" height="18" rx="9" fill="#d97706" opacity="0.75" />
+          <rect x="64" y="116" width="272" height="18" rx="9" fill="#be123c" opacity="0.85" />
+          <rect x="64" y="148" width="272" height="18" rx="9" fill="#7c3aed" opacity="0.72" />
+          <rect x="64" y="180" width="272" height="18" rx="9" fill="#0284c7" opacity="0.78" />
+          <rect x="64" y="212" width="272" height="18" rx="9" fill="#059669" opacity="0.75" />
+          <circle cx="200" cy="292" r="36" fill="none" stroke="#181a1c" stroke-width="2.5" stroke-dasharray="8 6" />
+        </svg>
+      `;
+    }
+
+    /**
+     * ========================================================================
+     * DYNAMIC CANVAS VISUAL STAGE
+     * Renders reactive maritime/harmonic drift waves & frequency bars
+     * ========================================================================
+     */
+    const visualStage = {
+      canvas: null,
+      ctx: null,
+      phase: 0,
+
+      init() {
+        this.canvas = document.getElementById("driftCanvas");
+        this.ctx = this.canvas.getContext("2d");
+        this.resize();
+        window.addEventListener("resize", () => this.resize());
+        requestAnimationFrame((t) => this.render(t));
+      },
+
+      resize() {
+        if (!this.canvas) return;
+        const rect = this.canvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        this.canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+        this.canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      },
+
+      render() {
+        if (!this.canvas || !this.ctx) return;
+        const rect = this.canvas.getBoundingClientRect();
+        const w = rect.width;
+        const h = rect.height;
+        const ctx = this.ctx;
+
+        const album = getAlbumById(state.playingAlbumId || state.selectedAlbumId) || ALBUMS_DATA[0];
+        const track = album.tracks[state.playingTrackIndex] || album.tracks[0];
+        const energy = audioEngine.getEnergyLevel();
+
+        const speed = state.isPlaying ? 0.018 + energy * 0.025 : 0.004;
+        this.phase += speed;
+
+        ctx.clearRect(0, 0, w, h);
+
+        // Soft daylight gradient wash
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, "#faf9f5");
+        grad.addColorStop(1, "#eceae2");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        // Subtle horizontal horizon rule
+        ctx.strokeStyle = "rgba(24, 26, 28, 0.08)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, h * 0.56);
+        ctx.lineTo(w, h * 0.56);
+        ctx.stroke();
+
+        // Draw 3 harmonic drift ribbons reacting to track index & energy
+        const baseFreq = (track.chordHz && track.chordHz[0]) || 146.83;
+        const harmonicScale = (baseFreq / 146.83);
+
+        for (let layer = 0; layer < 3; layer++) {
+          ctx.beginPath();
+          const amp = (10 + layer * 7) * (state.isPlaying ? energy * 1.45 : 0.45);
+          const freq = (0.009 + layer * 0.0035) * harmonicScale;
+          const yCenter = h * (0.44 + layer * 0.11);
+
+          for (let x = 0; x <= w; x += 6) {
+            const y =
+              yCenter +
+              Math.sin(x * freq + this.phase * (1 + layer * 0.35) + layer) * amp +
+              Math.cos(x * freq * 0.5 - this.phase * 0.7) * (amp * 0.4);
+            if (x === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+
+          ctx.strokeStyle = layer === 0
+            ? album.accent
+            : layer === 1
+              ? "rgba(24, 26, 28, 0.35)"
+              : "rgba(24, 26, 28, 0.15)";
+          ctx.lineWidth = layer === 0 ? 2.4 : 1.4;
+          ctx.stroke();
+        }
+
+        // Subtle spectrum bars along bottom edge when playing
+        const barCount = 28;
+        const gap = w / barCount;
+        for (let i = 0; i < barCount; i++) {
+          let barVal = 0.12;
+          if (state.isPlaying) {
+            if (audioEngine.freqData && !audioEngine.usingHtmlAudio) {
+              const bin = audioEngine.freqData[i % audioEngine.freqData.length] / 255;
+              barVal = Math.max(0.14, bin * 1.25);
+            } else {
+              barVal = 0.25 + 0.55 * Math.abs(Math.sin(this.phase * 2.2 + i * 0.42));
+            }
+          }
+          const barH = Math.min(h * 0.24, barVal * h * 0.22);
+          const bx = i * gap + gap * 0.25;
+          const bw = Math.max(2, gap * 0.45);
+          ctx.fillStyle = i % 3 === 0 ? album.accent : "rgba(24, 26, 28, 0.16)";
+          ctx.fillRect(bx, h - barH, bw, barH);
+        }
+
+        // Update frequency readout badge
+        const freqEl = document.getElementById("stageFreqReadout");
+        if (freqEl) {
+          const displayHz = Math.round(baseFreq * (state.isPlaying ? 1 + (energy - 0.3) * 0.04 : 1));
+          freqEl.textContent = `${displayHz} Hz · ${state.isPlaying ? "ACTIVE" : "IDLE"}`;
+        }
+
+        requestAnimationFrame(() => this.render());
+      }
+    };
+
+    /**
+     * ========================================================================
+     * UI RENDERING & INTERACTION LOGIC
+     * ========================================================================
+     */
+    function getAlbumById(id) {
+      return ALBUMS_DATA.find((a) => a.id === id) || ALBUMS_DATA[0];
+    }
+
+    function formatTime(seconds) {
+      const safe = Math.max(0, Math.floor(seconds || 0));
+      const mins = Math.floor(safe / 60);
+      const secs = safe % 60;
+      return `${mins}:${secs < 10 ? "0" : ""}${secs}`;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function showToast(message) {
+      const toast = document.getElementById("statusToast");
+      if (!toast) return;
+      toast.textContent = message;
+      toast.classList.remove("opacity-0", "translate-y-2");
+      toast.classList.add("opacity-100", "translate-y-0");
+      clearTimeout(showToast._timer);
+      showToast._timer = setTimeout(() => {
+        toast.classList.remove("opacity-100", "translate-y-0");
+        toast.classList.add("opacity-0", "translate-y-2");
+      }, 2600);
+    }
+
+    function updateAudioSourceBadge(label) {
+      const tag = document.getElementById("audioSourceTag");
+      if (tag) tag.textContent = label;
+    }
+
+    function renderAlbumCards() {
+      const grid = document.getElementById("albumCardsGrid");
+      const totalCountEl = document.getElementById("totalCatalogCount");
+      const totalTracks = ALBUMS_DATA.reduce((sum, a) => sum + a.tracks.length, 0);
+      if (totalCountEl) {
+        totalCountEl.textContent = `${ALBUMS_DATA.length} ALBUMS · ${totalTracks} TRACKS`;
+      }
+
+      grid.innerHTML = ALBUMS_DATA.map((album) => {
+        const isSelected = album.id === state.selectedAlbumId;
+        const isPlayingThis = state.isPlaying && state.playingAlbumId === album.id;
+        return `
+          <article
+            data-album-card="${album.id}"
+            class="album-card rounded-2xl bg-white overflow-hidden flex flex-col cursor-pointer ${
+              isSelected ? "ring-2 ring-[#181a1c] border-[#181a1c]" : "hairline-box"
+            }"
+          >
+            <div class="relative aspect-square w-full overflow-hidden hairline-b bg-[#f5f3ed]">
+              ${renderCoverArtworkSVG(album)}
+              <div class="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/90 backdrop-blur-sm hairline-box text-[11px] font-mono-tech text-[#181a1c]">
+                ${escapeHtml(album.year)}
+              </div>
+              ${
+                isPlayingThis
+                  ? `<div class="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-[#181a1c] text-white text-[10px] font-mono-tech uppercase tracking-wider">Playing</div>`
+                  : ""
+              }
+            </div>
+            <div class="p-5 flex-1 flex flex-col justify-between gap-4">
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <h3 class="font-editorial text-2xl sm:text-3xl text-[#181a1c]">${escapeHtml(album.title)}</h3>
+                  <span class="w-3 h-3 rounded-full shrink-0" style="background-color: ${album.accent}"></span>
+                </div>
+                <p class="text-xs sm:text-sm leading-relaxed text-[#53585e]">${escapeHtml(album.summary)}</p>
+              </div>
+              <div class="pt-3 hairline-t flex items-center justify-between text-xs font-mono-tech text-[#53585e]">
+                <span>${album.tracks.length} SONGS</span>
+                <span class="font-medium text-[#181a1c]">${isSelected ? "Viewing Archive →" : "Open Archive →"}</span>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join("");
+
+      // Attach click handlers to cards
+      grid.querySelectorAll("[data-album-card]").forEach((card) => {
+        card.addEventListener("click", () => {
+          const albumId = card.getAttribute("data-album-card");
+          selectAlbum(albumId);
+        });
+      });
+
+      // Update header nav pills
+      document.querySelectorAll(".nav-album-btn").forEach((btn) => {
+        const id = btn.getAttribute("data-select-album");
+        if (id === state.selectedAlbumId) {
+          btn.classList.add("bg-[#181a1c]", "text-white");
+          btn.classList.remove("text-[#53585e]");
+        } else {
+          btn.classList.remove("bg-[#181a1c]", "text-white");
+          btn.classList.add("text-[#53585e]");
+        }
+      });
+    }
+
+    function renderActiveAlbumDetail() {
+      const album = getAlbumById(state.selectedAlbumId);
+      const isPlayingThisAlbum = state.isPlaying && state.playingAlbumId === album.id;
+
+      document.getElementById("activeAlbumYear").textContent = `RELEASED ${album.year} · ARCHIVE`;
+      document.getElementById("activeAlbumHeading").textContent = album.title;
+      document.getElementById("activeAlbumEssay").textContent = album.summary;
+      document.getElementById("tracklistSubtitle").textContent = `${album.title} (${album.year}) — click any row to play or pause`;
+
+      const totalSec = album.tracks.reduce((sum, t) => sum + (t.durationSec || 0), 0);
+      document.getElementById("albumTotalDuration").textContent = `TOTAL ${formatTime(totalSec)}`;
+
+      const topIcon = document.getElementById("playAlbumTopIcon");
+      const topLabel = document.getElementById("playAlbumTopLabel");
+      topIcon.textContent = isPlayingThisAlbum ? "❚❚" : "▶";
+      topLabel.textContent = isPlayingThisAlbum ? "Pause Album" : "Play Album";
+
+      // Active track editorial callout (shows currently playing track if in this album, else track 1)
+      const focusIdx = state.playingAlbumId === album.id ? state.playingTrackIndex : 0;
+      const focusTrack = album.tracks[focusIdx] || album.tracks[0];
+      document.getElementById("activeTrackIndexBadge").textContent = `TRACK ${String(focusIdx + 1).padStart(2, "0")}`;
+      document.getElementById("activeTrackTitleDisplay").textContent = focusTrack.title;
+      document.getElementById("activeTrackNoteDisplay").textContent = focusTrack.note;
+
+      // Render track rows
+      const listEl = document.getElementById("tracklistContainer");
+      listEl.innerHTML = album.tracks.map((track, idx) => {
+        const isCurrent = state.playingAlbumId === album.id && state.playingTrackIndex === idx;
+        const hasCustomUrl = Boolean(track.audioUrl && track.audioUrl.trim());
+        return `
+          <div
+            role="button"
+            tabindex="0"
+            data-track-index="${idx}"
+            class="track-row px-5 sm:px-6 py-3.5 flex items-center justify-between gap-4 transition-colors cursor-pointer ${
+              isCurrent ? "bg-[#eef2f5]" : "hover:bg-[#f7f6f2]"
+            }"
+          >
+            <div class="flex items-center gap-3.5 min-w-0">
+              <div class="w-7 text-center shrink-0">
+                ${
+                  isCurrent && state.isPlaying
+                    ? `<span class="inline-flex items-end gap-[2px] h-3.5" aria-hidden="true">
+                         <span class="eq-bar"></span>
+                         <span class="eq-bar"></span>
+                         <span class="eq-bar"></span>
+                       </span>`
+                    : `<span class="text-xs font-mono-tech ${isCurrent ? "text-[#1d4ed8] font-semibold" : "text-[#7c828a]"}">
+                         ${String(idx + 1).padStart(2, "0")}
+                       </span>`
+                }
+              </div>
+
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <p class="text-sm font-medium truncate ${isCurrent ? "text-[#1d4ed8]" : "text-[#181a1c]"}">
+                    ${escapeHtml(track.title)}
+                  </p>
+                  ${
+                    hasCustomUrl
+                      ? `<span class="text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">MP3</span>`
+                      : ""
+                  }
+                </div>
+                <p class="text-xs text-[#7c828a] truncate hidden sm:block">${escapeHtml(track.note)}</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-3 shrink-0">
+              <span class="text-xs font-mono-tech text-[#53585e]">${formatTime(track.durationSec)}</span>
+              <span class="w-7 h-7 rounded-full flex items-center justify-center text-xs ${
+                isCurrent && state.isPlaying
+                  ? "bg-[#1d4ed8] text-white"
+                  : "bg-[#efede6] text-[#181a1c]"
+              }">
+                ${isCurrent && state.isPlaying ? "❚❚" : "▶"}
+              </span>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      listEl.querySelectorAll("[data-track-index]").forEach((row) => {
+        const idx = Number(row.getAttribute("data-track-index"));
+        const activate = () => playTrack(album.id, idx);
+        row.addEventListener("click", activate);
+        row.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            activate();
+          }
+        });
+      });
+    }
+
+    function syncPlayerBarUI() {
+      const album = getAlbumById(state.playingAlbumId);
+      const track = album.tracks[state.playingTrackIndex] || album.tracks[0];
+
+      document.getElementById("miniArtBadge").textContent = String(state.playingTrackIndex + 1).padStart(2, "0");
+      document.getElementById("playerTrackTitle").textContent = track.title;
+      document.getElementById("playerAlbumSubtitle").textContent = `${album.title} (${album.year}) · ${track.note}`;
+
+      const playSvg = document.getElementById("playIconSvg");
+      const pauseSvg = document.getElementById("pauseIconSvg");
+      const eqEl = document.getElementById("playerEqIndicator");
+      const statusDot = document.getElementById("stageStatusDot");
+      const statusText = document.getElementById("stageStatusText");
+
+      if (state.isPlaying) {
+        playSvg.classList.add("hidden");
+        pauseSvg.classList.remove("hidden");
+        eqEl.classList.remove("eq-paused");
+        statusDot.className = "w-2 h-2 rounded-full bg-emerald-600 animate-pulse";
+        statusText.textContent = "LIVE DRIFT";
+      } else {
+        playSvg.classList.remove("hidden");
+        pauseSvg.classList.add("hidden");
+        eqEl.classList.add("eq-paused");
+        statusDot.className = "w-2 h-2 rounded-full bg-[#7c828a]";
+        statusText.textContent = "PAUSED DRIFT";
+      }
+
+      syncTimelineUI(track.durationSec);
+    }
+
+    function syncTimelineUI(durationSec) {
+      const safeDuration = Math.max(1, durationSec || 1);
+      const clamped = Math.min(state.currentTimeSec, safeDuration);
+      const pct = (clamped / safeDuration) * 100;
+
+      const slider = document.getElementById("seekSlider");
+      if (slider && !state.isScrubbing) {
+        slider.value = String(pct);
+      }
+
+      document.getElementById("elapsedTimeLabel").textContent = formatTime(clamped);
+      document.getElementById("durationTimeLabel").textContent = formatTime(safeDuration);
+    }
+
+    function selectAlbum(albumId) {
+      state.selectedAlbumId = albumId;
+      renderAlbumCards();
+      renderActiveAlbumDetail();
+    }
+
+    function playTrack(albumId, trackIndex) {
+      const album = getAlbumById(albumId);
+      const safeIdx = ((trackIndex % album.tracks.length) + album.tracks.length) % album.tracks.length;
+      const track = album.tracks[safeIdx];
+
+      const isSameTrack = state.playingAlbumId === album.id && state.playingTrackIndex === safeIdx;
+      if (isSameTrack && state.isPlaying) {
+        pausePlayback();
+        return;
+      }
+
+      state.selectedAlbumId = album.id;
+      state.playingAlbumId = album.id;
+      state.playingTrackIndex = safeIdx;
+      if (!isSameTrack) {
+        state.currentTimeSec = 0;
+      }
+      state.isPlaying = true;
+
+      audioEngine.startTrackAudio(album, track, state.currentTimeSec);
+      renderAlbumCards();
+      renderActiveAlbumDetail();
+      syncPlayerBarUI();
+      showToast(`Playing: ${track.title} — ${album.title}`);
+    }
+
+    function pausePlayback() {
+      state.isPlaying = false;
+      audioEngine.pauseAudio();
+      renderAlbumCards();
+      renderActiveAlbumDetail();
+      syncPlayerBarUI();
+    }
+
+    function togglePlayPause() {
+      const album = getAlbumById(state.playingAlbumId);
+      const track = album.tracks[state.playingTrackIndex] || album.tracks[0];
+      if (state.isPlaying) {
+        pausePlayback();
+      } else {
+        state.isPlaying = true;
+        audioEngine.startTrackAudio(album, track, state.currentTimeSec);
+        renderAlbumCards();
+        renderActiveAlbumDetail();
+        syncPlayerBarUI();
+      }
+    }
+
+    function stepTrack(delta) {
+      const album = getAlbumById(state.playingAlbumId);
+      const nextIdx = (state.playingTrackIndex + delta + album.tracks.length) % album.tracks.length;
+      state.currentTimeSec = 0;
+      state.isPlaying = true;
+      playTrack(album.id, nextIdx);
+    }
+
+    function handleTrackEnded() {
+      const album = getAlbumById(state.playingAlbumId);
+      if (state.playingTrackIndex + 1 < album.tracks.length) {
+        state.currentTimeSec = 0;
+        playTrack(album.id, state.playingTrackIndex + 1);
+      } else {
+        // End of album: loop cleanly to track 1 in paused state
+        state.playingTrackIndex = 0;
+        state.currentTimeSec = 0;
+        state.isPlaying = false;
+        audioEngine.stopAllAudio(true);
+        renderAlbumCards();
+        renderActiveAlbumDetail();
+        syncPlayerBarUI();
+        showToast(`Finished ${album.title}`);
+      }
+    }
+
+    /**
+     * ========================================================================
+     * EVENT BINDINGS & INITIALIZATION
+     * ========================================================================
+     */
+    function bindEvents() {
+      // Top nav album buttons
+      document.querySelectorAll(".nav-album-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.getAttribute("data-select-album");
+          selectAlbum(id);
+        });
+      });
+
+      // Play/Pause entire selected album from active card
+      document.getElementById("playAlbumFromTopBtn").addEventListener("click", () => {
+        const album = getAlbumById(state.selectedAlbumId);
+        if (state.isPlaying && state.playingAlbumId === album.id) {
+          pausePlayback();
+        } else {
+          playTrack(album.id, 0);
+        }
+      });
+
+      // Transport buttons
+      document.getElementById("playPauseBtn").addEventListener("click", togglePlayPause);
+      document.getElementById("prevTrackBtn").addEventListener("click", () => stepTrack(-1));
+      document.getElementById("nextTrackBtn").addEventListener("click", () => stepTrack(1));
+
+      // Timeline seek scrubber
+      const seekSlider = document.getElementById("seekSlider");
+      seekSlider.addEventListener("input", () => {
+        state.isScrubbing = true;
+        const album = getAlbumById(state.playingAlbumId);
+        const track = album.tracks[state.playingTrackIndex] || album.tracks[0];
+        const previewSec = (Number(seekSlider.value) / 100) * (track.durationSec || 1);
+        document.getElementById("elapsedTimeLabel").textContent = formatTime(previewSec);
+      });
+
+      seekSlider.addEventListener("change", () => {
+        const album = getAlbumById(state.playingAlbumId);
+        const track = album.tracks[state.playingTrackIndex] || album.tracks[0];
+        const newSec = (Number(seekSlider.value) / 100) * (track.durationSec || 1);
+        state.currentTimeSec = newSec;
+        state.isScrubbing = false;
+
+        if (audioEngine.usingHtmlAudio) {
+          const htmlAudio = document.getElementById("htmlAudioElement");
+          if (Number.isFinite(htmlAudio.duration)) {
+            htmlAudio.currentTime = newSec;
+          }
+        } else if (state.isPlaying) {
+          audioEngine.startTrackAudio(album, track, newSec);
+        }
+        syncTimelineUI(track.durationSec);
+      });
+
+      // Volume slider
+      const volSlider = document.getElementById("volumeSlider");
+      volSlider.addEventListener("input", () => {
+        audioEngine.setVolume(Number(volSlider.value) / 100);
+      });
+
+      // Guide panel toggle
+      const guidePanel = document.getElementById("audioGuidePanel");
+      document.getElementById("toggleAudioGuideBtn").addEventListener("click", () => {
+        guidePanel.classList.toggle("hidden");
+      });
+      document.getElementById("closeAudioGuideBtn").addEventListener("click", () => {
+        guidePanel.classList.add("hidden");
+      });
+
+      // Native audio ended event
+      document.getElementById("htmlAudioElement").addEventListener("ended", handleTrackEnded);
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+      bindEvents();
+      renderAlbumCards();
+      renderActiveAlbumDetail();
+      syncPlayerBarUI();
+      visualStage.init();
+    });
+  </script>
+</body>
+</html>
